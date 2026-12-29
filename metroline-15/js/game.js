@@ -248,8 +248,16 @@ document.addEventListener('pointerdown',function(e){if(__auto.on&&(e.target.clos
 function autoTick(dt){
  if(!__auto.on||state!=='play'||!P||!R)return;
  var p=P;__auto.dir=1;__auto.jumpHold=Math.max(0,__auto.jumpHold-dt);__auto.atkT-=dt;__auto.intT-=dt;
- /* 有车就骑：车边停下按互动上车（NPC 对话优先时先对完话再上） */
- if(!p.ride&&nearScooter()){__auto.dir=0;if(__auto.intT<=0){press('interact',.14);__auto.intT=.8}return}
+ /* 有对话就对：走到 NPC 触发范围自动停下按互动，对完继续走（每个 NPC 只对一次，免得对完还站在原地反复触发） */
+ for(i=0;i<R.npcs.length;i++){e=R.npcs[i];if(!e.__autoTalked&&!(e.p&&e.p.hidden)&&Math.abs(p.x+p.w/2-(e.x+e.w/2))<130&&(e.y+e.h/2)-(p.y+p.h/2)>=60&&(e.y+e.h/2)-(p.y+p.h/2)<170){__auto.dir=0;return} /* NPC 在下方（刚翻墙）先停下掉下去，免得从头顶跳过 */
+  if(!e.__autoTalked&&!(e.p&&e.p.hidden)&&Math.abs(p.x+p.w/2-(e.x+e.w/2))<62&&Math.abs(p.y+p.h/2-(e.y+e.h/2))<60){
+  __auto.dir=0;e.__autoTalked=true;press('interact',.14);__auto.intT=.8;return}}
+ /* 刚跳过 NPC 落在它右边：回头走回去对话 */
+ for(i=0;i<R.npcs.length;i++){e=R.npcs[i];if(!e.__autoTalked&&!(e.p&&e.p.hidden)&&p.x+p.w/2-(e.x+e.w/2)>=62&&p.x+p.w/2-(e.x+e.w/2)<150&&Math.abs(p.y+p.h/2-(e.y+e.h/2))<60){__auto.dir=-1;return}}
+ /* 有车就骑：车边停下按互动上车 */
+ if(!p.ride&&nearScooter()){var blk=null;for(i=0;i<R.npcs.length;i++){e=R.npcs[i];if(Math.abs(p.x+p.w/2-(e.x+e.w/2))<62&&Math.abs(p.y+p.h/2-(e.y+e.h/2))<60)blk=e}
+  if(blk){__auto.dir=p.x+p.w/2<blk.x+blk.w/2?-1:1;return} /* NPC 与车范围重叠时先退开，免得按上车又触发对话死循环 */
+  __auto.dir=0;if(__auto.intT<=0){press('interact',.14);__auto.intT=.8}return}
  var aheadX=p.x+p.w+10,footY=p.y+p.h-6,headY=p.y+8,midY=p.y+p.h/2;
  var wall=solidAt(aheadX,footY)||solidAt(aheadX,midY)||solidAt(aheadX,headY);
  var gapAhead=!groundAt(p.x+p.w+26,p.y+p.h+14)&&!groundAt(p.x+p.w+58,p.y+p.h+14);
@@ -258,17 +266,17 @@ function autoTick(dt){
  for(i=0;i<R.enemies.length;i++){e=R.enemies[i];if(!e.dead&&e.x>p.x&&e.x<p.x+105&&Math.abs(e.y-p.y)<70)hazard=true}
  if(R.boss&&!R.boss.dead&&R.boss.x>p.x&&R.boss.x<p.x+150)hazard=true;
  /* 卡住检测：地面上半秒没前进就跳 */
- if(p.ground&&Math.abs(p.x-__auto.lastX)<2)__auto.stuckT+=dt;else __auto.stuckT=0;
+ if(Math.abs(p.x-__auto.lastX)<2)__auto.stuckT+=dt;else __auto.stuckT=0;
  __auto.lastX=p.x;
- if(__auto.retreat>0){__auto.retreat-=dt;__auto.dir=-1;if(__auto.retreat<=0){press('jump',.16);__auto.jumpHold=.16}return}
- if(p.ground&&wall&&__auto.stuckT>1.1){__auto.retreat=.45;__auto.stuckT=0;return}
+ if(__auto.retreat>0){__auto.retreat-=dt;__auto.dir=-1;if(__auto.retreat<=0){press('jump',.16);__auto.jumpHold=.35}return}
+ if(wall&&__auto.stuckT>.5){__auto.retreat=1.4;__auto.stuckT=0;return}
  var wantJump=false;
  if(p.ground&&(wall||gapAhead||hazard||__auto.stuckT>.45))wantJump=true;
  /* 空中二段跳：下落中前方仍是坑/墙，或快掉进坑里 */
  if(!p.ground&&p.jumps<2&&p.vy>160&&(gapAhead||wall||!groundAt(p.x+p.w/2+30,p.y+p.h+90)))wantJump=true;
- if(!p.ground&&wall&&p.jumps<2&&p.vy>-260)wantJump=true; /* 高墙：一段跳到顶立刻二段跳翻过去 */
- if(!p.ground&&wall&&p.jumps>=2&&p.dashCd<=0&&p.stam>=1)press('dash',.14);
- if(wantJump&&__auto.jumpHold<=0){press('jump',.16);__auto.jumpHold=.16;__auto.stuckT=0}
+ if(!p.ground&&wall&&p.jumps<2&&p.vy>-80)wantJump=true; /* 高墙：一段跳到顶立刻二段跳翻过去 */
+ if(!p.ground&&wall&&p.jumps>=2&&p.dashCd<=0&&p.stam>=1){p.face=1;press('dash',.14)}
+ if(wantJump&&__auto.jumpHold<=0){press('jump',.16);__auto.jumpHold=.35}
  /* 近身敌人顺手攻击（气球怪等），不影响走路 */
  if(hazard&&__auto.atkT<=0&&p.ground){press('attack',.14);__auto.atkT=.55}
  /* 出口到了就停在门口等结算判定（exitT 需要站稳 .3 秒，冲刺/受伤不算） */
