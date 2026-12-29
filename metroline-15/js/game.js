@@ -70,11 +70,11 @@ function applyFashion(){if(window.GFX&&GFX.setFashion)GFX.setFashion(prefs.outfi
 function press(n,t){buf[n]=t||.14}
 function keyHeld(a){var l=prefs.keys[a],i;for(i=0;i<l.length;i++)if(keys[l[i]])return true;return false}
 function isHeld(n){
- if(n==='left')return keyHeld('left')||touchHeld.left||joy.x<-(prefs.joyDz||.3)||pad('left');
- if(n==='right')return keyHeld('right')||touchHeld.right||joy.x>(prefs.joyDz||.3)||pad('right');
+ if(n==='left')return (window.__auto&&__auto.on&&__auto.dir<0&&state==='play')||keyHeld('left')||touchHeld.left||joy.x<-(prefs.joyDz||.3)||pad('left');
+ if(n==='right')return (window.__auto&&__auto.on&&__auto.dir>0&&state==='play')||keyHeld('right')||touchHeld.right||joy.x>(prefs.joyDz||.3)||pad('right');
  if(n==='up')return keyHeld('up')||joy.y<-.55||pad('up');
  if(n==='down')return keyHeld('down')||joy.y>.55||pad('down');
- if(n==='jump')return keyHeld('jump')||touchHeld.jump||pad('jump');
+ if(n==='jump')return (window.__auto&&__auto.on&&__auto.jumpHold>0)||keyHeld('jump')||touchHeld.jump||pad('jump');
  return false}
 var padState={},padCap=null,padPrevAll=[];function pad(n){return !!padState[n]}
 /* ---------- 手柄菜单导航：十字键/摇杆在可见按钮间按方向跳，A 确认，B 返回 ---------- */
@@ -227,6 +227,54 @@ function updateProgram(dt,p){var on=isProgramPage(p);setProgram(on);if(!on)retur
  if(story.hold>=HOLD_S)nextPage()}
 function nextPage(){setProgram(false);AudioFX.sfx('select');story.i++;story.chars=0;if(story.i>=story.pages.length)endStory()}
 function hostSkip(){if(dlcId!=='newyear_party')return;if(state==='story')nextPage();else if(state==='dialog'){while(state==='dialog')advanceDialog()}else if(state==='play'){toast('主持人跳关');finishRoom()}}
+
+/* ---------- 雪镇跨年自动过关：点按钮后角色自己向右走/跳；节目页不自动过，玩家自己长按 ---------- */
+var __auto={on:false,dir:1,jumpHold:0,lastX:0,stuckT:0,atkT:0,btn:null,retreat:0};
+window.__auto=__auto;
+function autoBtnSync(){var b=__auto.btn;if(!b)return;var show=dlcId==='newyear_party'&&(state==='play'||state==='dialog');
+ b.style.display=show?'':'none';b.textContent=__auto.on?'⏸ 停止自动':'▶ 自动过关';
+ b.style.background=__auto.on?'rgba(255,150,60,.92)':'rgba(40,90,70,.88)'}
+function setAuto(on){__auto.on=!!on;__auto.jumpHold=0;__auto.stuckT=0;__auto.lastX=P?P.x:0;
+ if(on)toast('自动过关开启：角色自己往前走，节目页请自己长按翻页',2600);autoBtnSync()}
+(function(){var b=document.createElement('button');b.id='autoBtn';b.textContent='▶ 自动过关';
+ b.style.cssText='display:none;pointer-events:auto;border:2px solid rgba(255,255,255,.75);color:#fff;font-weight:700;font-size:15px;padding:9px 14px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:pointer;touch-action:manipulation';
+ var hr=document.querySelector('.hud-right');if(hr)hr.insertBefore(b,hr.firstChild);
+ b.addEventListener('pointerdown',function(e){e.stopPropagation()});
+ b.addEventListener('click',function(e){e.stopPropagation();AudioFX.init();setAuto(!__auto.on)});
+ __auto.btn=b;setInterval(autoBtnSync,300)})();
+/* 手动操作取消自动（键盘方向/跳/攻、触屏按钮、摇杆） */
+addEventListener('keydown',function(e){if(__auto.on&&['arrowleft','arrowright','arrowup',' ','a','d','w','j','k'].indexOf(e.key.toLowerCase())>=0)setAuto(false)});
+document.addEventListener('pointerdown',function(e){if(__auto.on&&(e.target.closest&&e.target.closest('[data-act],#joy')))setAuto(false)},true);
+function autoTick(dt){
+ if(!__auto.on||state!=='play'||!P||!R)return;
+ var p=P;__auto.dir=1;__auto.jumpHold=Math.max(0,__auto.jumpHold-dt);__auto.atkT-=dt;
+ var aheadX=p.x+p.w+10,footY=p.y+p.h-6,headY=p.y+8,midY=p.y+p.h/2;
+ var wall=solidAt(aheadX,footY)||solidAt(aheadX,midY)||solidAt(aheadX,headY);
+ var gapAhead=!groundAt(p.x+p.w+26,p.y+p.h+14)&&!groundAt(p.x+p.w+58,p.y+p.h+14);
+ var hazard=false,i,e;
+ for(i=0;i<R.spikes.length;i++){e=R.spikes[i];if(e.x>p.x&&e.x<p.x+90&&Math.abs(e.y+e.h-(p.y+p.h))<40)hazard=true}
+ for(i=0;i<R.enemies.length;i++){e=R.enemies[i];if(!e.dead&&e.x>p.x&&e.x<p.x+105&&Math.abs(e.y-p.y)<70)hazard=true}
+ if(R.boss&&!R.boss.dead&&R.boss.x>p.x&&R.boss.x<p.x+150)hazard=true;
+ /* 卡住检测：地面上半秒没前进就跳 */
+ if(p.ground&&Math.abs(p.x-__auto.lastX)<2)__auto.stuckT+=dt;else __auto.stuckT=0;
+ __auto.lastX=p.x;
+ if(__auto.retreat>0){__auto.retreat-=dt;__auto.dir=-1;if(__auto.retreat<=0){press('jump',.16);__auto.jumpHold=.16}return}
+ if(p.ground&&wall&&__auto.stuckT>1.1){__auto.retreat=.45;__auto.stuckT=0;return}
+ var wantJump=false;
+ if(p.ground&&(wall||gapAhead||hazard||__auto.stuckT>.45))wantJump=true;
+ /* 空中二段跳：下落中前方仍是坑/墙，或快掉进坑里 */
+ if(!p.ground&&p.jumps<2&&p.vy>160&&(gapAhead||wall||!groundAt(p.x+p.w/2+30,p.y+p.h+90)))wantJump=true;
+ if(!p.ground&&wall&&p.jumps<2&&p.vy>-260)wantJump=true; /* 高墙：一段跳到顶立刻二段跳翻过去 */
+ if(!p.ground&&wall&&p.jumps>=2&&p.dashCd<=0&&p.stam>=1)press('dash',.14);
+ if(wantJump&&__auto.jumpHold<=0){press('jump',.16);__auto.jumpHold=.16;__auto.stuckT=0}
+ /* 近身敌人顺手攻击（气球怪等），不影响走路 */
+ if(hazard&&__auto.atkT<=0&&p.ground){press('attack',.14);__auto.atkT=.55}
+ /* 出口到了就停在门口等结算判定（exitT 需要站稳 .3 秒，冲刺/受伤不算） */
+ __auto.dir=1;
+ if(R.exit){var ecx=R.exit.x+R.exit.w/2,pcx=p.x+p.w/2;
+  if(Math.abs(p.y+p.h-(R.exit.y+R.exit.h))<110){if(pcx>ecx+14)__auto.dir=-1;else if(pcx>ecx-14)__auto.dir=0}}
+}
+
 function advanceStory(){if(state!=='story')return;var p=story.pages[story.i];if(story.chars<p.text.length){story.chars=p.text.length;return}if(isProgramPage(p))return;AudioFX.sfx('select');story.i++;story.chars=0;if(story.i>=story.pages.length)endStory()}
 function endStory(){setProgram(false);$('story').classList.add('hidden');$('hud').classList.remove('hidden');applyPrefs();var cb=story.cb;story.cb=null;state='trans';if(cb)cb()}
 $('storySkip').onclick=function(e){e.stopPropagation();var i=story.i;if(isProgramPage(story.pages[i]))return;while(i<story.pages.length&&!isProgramPage(story.pages[i]))i++;if(i<story.pages.length){story.i=i;story.chars=0}else{story.i=i;endStory()}};
@@ -773,7 +821,7 @@ var eggRoom=false,eggNext=0; /* 彩蛋房：第五章换房间时 10% 概率进�
 function enterLevel(c,l){try{enterLevelRaw(c,l)}catch(e){console.error('地图加载失败，重试一次',e);try{enterLevelRaw(c,l)}catch(e2){console.error(e2);backToTitle('地图加载失败，已返回主页面')}}}
 function backToTitle(msg){setProgram(false);fadeBusy=false;var f=$('fade');if(f)f.classList.remove('on');dlg.active=false;dlg.done=null;$('dialog').classList.add('hidden');document.body.classList.remove('egg-room');try{if(window.DLCX)DLCX.leaveRoom()}catch(e){}try{titleScreen()}catch(e){console.error(e)}if(msg)toast(msg,3200)}
 function enterLevelRaw(c,l){window.roomStart={t:stats.time||0,h:stats.hurt||0};if(window.CH5X)CH5X.cleanup();if(window.DLCX)DLCX.leaveRoom();ci=c;li=l;$('story').classList.add('hidden');story.cb=null;dlg.active=false;dlg.done=null;$('dialog').classList.add('hidden');setProgram(false);var ch=campaign.chapters[c],lv=eggRoom&&ch.egg?ch.egg:ch.levels[l];R=buildRoom(lv);document.body.classList.toggle('egg-room',!!(R.lv&&R.lv.egg));if(R.lv&&R.lv.egg&&document.fonts&&document.fonts.load)document.fonts.load('24px "L15 Pixel"');R.tileCanvas=bakeTiles(R);P=newPlayer(R.spawn.x,R.spawn.y);parts=[];buf={};hitstop=0;shake=0;flashA=0;
- hideMenus();show('hud',true);applyPrefs();setHud();hearts();updateCamera(0,true);AudioFX.play(roomMusic());state='play';
+ if(typeof setAuto==='function')setAuto(false);hideMenus();show('hud',true);applyPrefs();setHud();hearts();updateCamera(0,true);AudioFX.play(roomMusic());state='play';
  if(R.lv.egg)banner('','',lv.intro);else banner(TEST?'试玩关卡':'第'+'一二三四五六七八九十'.charAt(c)+'章 · '+ch.name,lv.name,lv.intro||lv.objective);if(!TEST)saveGame(true)}
 function startChapter(c){ci=c;unlocked=Math.max(unlocked,c);var ch=campaign.chapters[c];AudioFX.play(ch.biome);showStory(ch.intro||[],ch.biome,function(){fade(function(){enterLevel(c,0)})})}
 function finishRoom(){if(R.done)return;R.done=true;AudioFX.sfx('door');state='trans';
@@ -979,7 +1027,7 @@ var STEP=1/60,acc=0,lastT=0;
 function step(dt){time+=dt;for(var k in buf){if(k==='jump'&&P&&!P.dead&&(P.dash>0||(!P.ground&&P.vy<-540)))continue; /* 冲刺中、或刚被弹起还在高速上升时，跳跃输入先留着，别过期 */buf[k]-=dt;if(buf[k]<=0)delete buf[k]}
  shake=Math.max(0,shake-dt*30);flashA=Math.max(0,flashA-dt*1.8);if(hitstop>0){hitstop-=dt;return}
  if(state==='play'&&!TEST)stats.time=(stats.time||0)+dt;
- updateMech(dt);if(window.DLCX)DLCX.update(dt);updatePlayer(dt);if(state!=='play'&&state!=='dialog'&&state!=='dead')return;
+ autoTick(dt);updateMech(dt);if(window.DLCX)DLCX.update(dt);updatePlayer(dt);if(state!=='play'&&state!=='dialog'&&state!=='dead')return;
  codexT-=dt;if(codexT<=0){codexT=.35;scanCodex()}achT-=dt;if(achT<=0){achT=1;checkAch()}
  updateEnemies(dt);updateBoss(dt);updateHazards(dt);updateChalk(dt);updateParts(dt);
  for(var i=P.trail.length-1;i>=0;i--){P.trail[i].t-=dt;if(P.trail[i].t<=0)P.trail.splice(i,1)}updateCamera(dt)}
