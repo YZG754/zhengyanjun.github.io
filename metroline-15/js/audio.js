@@ -96,15 +96,29 @@ function setAmb(key){
  var el=new Audio(SFX_BASE+a[0]+'.mp3');el.loop=true;el.preload='auto';el.volume=0;el.muted=muted;ambEl=el;
  var p=el.play();if(p&&p.catch)p.catch(function(){});
  fadeEl(el,muted?0:ambGain*vol.sfx*.55,1200)}
-/* 电瓶车电机声：骑行时循环，音高/音量随速度 */
-var rideEl=null,rideOn=false;
+/* 电动自行车电机声：柔和合成嗡鸣（正弦基频+弱谐波+低通），不用采样，不吵 */
+var rideNodes=null;
 function ride(sp){ /* sp: 0~1 速度比，-1=没骑 */
- if(sp<0||muted){if(rideEl&&rideOn){rideOn=false;var o=rideEl;fadeEl(o,0,300,function(){try{o.pause()}catch(e){}})}return}
+ if(sp<0||muted){if(rideNodes){var rn=rideNodes;rideNodes=null;
+   try{rn.g.gain.setTargetAtTime(0,ctx.currentTime,.12);
+   setTimeout(function(){try{rn.o1.stop();rn.o2.stop();rn.ns.stop()}catch(e){}},450)}catch(e){}}return}
  if(!init())return;
- if(!rideEl){rideEl=new Audio(SFX_BASE+'scooter.mp3');rideEl.loop=true;rideEl.preload='auto'}
- rideEl.muted=muted;rideEl.playbackRate=.82+sp*.45;
- if(!rideOn){rideOn=true;var p=rideEl.play();if(p&&p.catch)p.catch(function(){})}
- fadeEl(rideEl,(.1+sp*.3)*vol.sfx,180)}
+ if(!rideNodes){var g=ctx.createGain();g.gain.value=0;
+  var lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=520;lp.Q.value=.4;
+  var o1=ctx.createOscillator();o1.type='sine';
+  var o2=ctx.createOscillator();o2.type='triangle';
+  var g2=ctx.createGain();g2.gain.value=.22;
+  var ns=ctx.createBufferSource();ns.buffer=noiseBuf;ns.loop=true;
+  var nf=ctx.createBiquadFilter();nf.type='bandpass';nf.frequency.value=900;nf.Q.value=.6;
+  var ng=ctx.createGain();ng.gain.value=.05;
+  o1.connect(lp);o2.connect(g2);g2.connect(lp);ns.connect(nf);nf.connect(ng);ng.connect(lp);
+  lp.connect(g);g.connect(sfxBus);o1.start();o2.start();ns.start();
+  rideNodes={o1:o1,o2:o2,ns:ns,g:g,lp:lp}}
+ var f=68+sp*74,t=ctx.currentTime;
+ rideNodes.o1.frequency.setTargetAtTime(f,t,.08);
+ rideNodes.o2.frequency.setTargetAtTime(f*2.02,t,.08);
+ rideNodes.lp.frequency.setTargetAtTime(420+sp*420,t,.1);
+ rideNodes.g.gain.setTargetAtTime((.012+sp*.03)*vol.sfx,t,.12)}
 
 function synthSfx(n,arg,t){
  switch(n){

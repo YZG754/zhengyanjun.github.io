@@ -219,7 +219,7 @@ function showStory(pages,def,cb){if(!pages||!pages.length){if(cb)cb();return}sto
 var HOLD_S=1.2;
 function isProgramPage(p){return !!p&&dlcId==='newyear_party'&&/请欣赏|压轴节目：/.test(p.text)}
 function setProgram(on){if(story.program===on)return;story.program=on;$('story').classList.toggle('program',on);story.hold=0;story.armed=false;
- if(on)AudioFX.setVolume('music',0);else applyVol(); /* 现场表演时不让游戏音乐盖过节目 */
+ if(on){AudioFX.setVolume('music',0);AudioFX.setMuted(true)}else{AudioFX.setMuted(prefs.mute);applyVol()} /* 节目页期间全静音：BGM/音效/环境音都不许响，结束恢复 */
  if(!on)$('storyHint').textContent='点击 / 空格 继续 ▶'}
 function updateProgram(dt,p){var on=isProgramPage(p);setProgram(on);if(!on)return;var held=story.ptr||keys[' ']||keys.enter||isHeld('jump');
  if(!held){story.armed=true;story.hold=0}else if(story.armed&&story.chars>=p.text.length)story.hold+=dt;
@@ -229,7 +229,7 @@ function nextPage(){setProgram(false);AudioFX.sfx('select');story.i++;story.char
 function hostSkip(){if(dlcId!=='newyear_party')return;if(state==='story')nextPage();else if(state==='dialog'){while(state==='dialog')advanceDialog()}else if(state==='play'){toast('主持人跳关');finishRoom()}}
 
 /* ---------- 雪镇跨年自动过关：点按钮后角色自己向右走/跳；节目页不自动过，玩家自己长按 ---------- */
-var __auto={on:false,dir:1,jumpHold:0,lastX:0,stuckT:0,atkT:0,btn:null,retreat:0};
+var __auto={on:false,dir:1,jumpHold:0,lastX:0,stuckT:0,atkT:0,btn:null,retreat:0,intT:0,dlgT:0};
 window.__auto=__auto;
 function autoBtnSync(){var b=__auto.btn;if(!b)return;var show=dlcId==='newyear_party'&&(state==='play'||state==='dialog');
  b.style.display=show?'':'none';b.textContent=__auto.on?'⏸ 停止自动':'▶ 自动过关';
@@ -247,7 +247,9 @@ addEventListener('keydown',function(e){if(__auto.on&&['arrowleft','arrowright','
 document.addEventListener('pointerdown',function(e){if(__auto.on&&(e.target.closest&&e.target.closest('[data-act],#joy')))setAuto(false)},true);
 function autoTick(dt){
  if(!__auto.on||state!=='play'||!P||!R)return;
- var p=P;__auto.dir=1;__auto.jumpHold=Math.max(0,__auto.jumpHold-dt);__auto.atkT-=dt;
+ var p=P;__auto.dir=1;__auto.jumpHold=Math.max(0,__auto.jumpHold-dt);__auto.atkT-=dt;__auto.intT-=dt;
+ /* 有车就骑：车边停下按互动上车（NPC 对话优先时先对完话再上） */
+ if(!p.ride&&nearScooter()){__auto.dir=0;if(__auto.intT<=0){press('interact',.14);__auto.intT=.8}return}
  var aheadX=p.x+p.w+10,footY=p.y+p.h-6,headY=p.y+8,midY=p.y+p.h/2;
  var wall=solidAt(aheadX,footY)||solidAt(aheadX,midY)||solidAt(aheadX,headY);
  var gapAhead=!groundAt(p.x+p.w+26,p.y+p.h+14)&&!groundAt(p.x+p.w+58,p.y+p.h+14);
@@ -1040,7 +1042,7 @@ function frame(now){try{frameBody(now);faultN=0}catch(e){var t=(now||0)/1000;fau
  requestAnimationFrame(frame)}
 function frameBody(now){var dt=Math.min(.1,(now-lastT)/1000||0);lastT=now;pollPad();
  if(state==='play'){acc+=dt;var n=0;while(acc>=STEP&&state==='play'&&n<6){acc-=STEP;step(STEP);n++}if(n>=6)acc=0}else{acc=0;if(state!=='pause')time+=dt}
- if(state==='dialog'){updateDialog(dt);updateParts(dt);updateCamera(dt)}
+ if(state==='dialog'){if(__auto.on){__auto.dlgT-=dt;if(__auto.dlgT<=0){__auto.dlgT=.45;advanceDialog()}}updateDialog(dt);updateParts(dt);updateCamera(dt)}
  if(state==='dead'){P.dead-=dt;updateParts(dt);shake=Math.max(0,shake-dt*20);if(P.dead<=0)respawn()}
  if(state==='story'){updateStory(dt);drawStory()}
  hearts();dashBar();render()}
