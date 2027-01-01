@@ -68,13 +68,14 @@ function applyPrefs(){if(window.ULTRA)ULTRA.select(prefs.ultra);applyVol();apply
 /* ---------- 时装（身体 6 套 + 头贴图 2 张） ---------- */
 function applyFashion(){if(window.GFX&&GFX.setFashion)GFX.setFashion(prefs.outfit|0,prefs.face|0)}
 function press(n,t){buf[n]=t||.14}
+var aiHeld={};function aiHoldOn(n){return aiHeld[n]&&aiHeld[n]>performance.now()}
 function keyHeld(a){var l=prefs.keys[a],i;for(i=0;i<l.length;i++)if(keys[l[i]])return true;return false}
 function isHeld(n){
- if(n==='left')return (window.__auto&&__auto.on&&__auto.dir<0&&state==='play')||keyHeld('left')||touchHeld.left||joy.x<-(prefs.joyDz||.3)||pad('left');
- if(n==='right')return (window.__auto&&__auto.on&&__auto.dir>0&&state==='play')||keyHeld('right')||touchHeld.right||joy.x>(prefs.joyDz||.3)||pad('right');
- if(n==='up')return keyHeld('up')||joy.y<-.55||pad('up');
- if(n==='down')return keyHeld('down')||joy.y>.55||pad('down');
- if(n==='jump')return (window.__auto&&__auto.on&&__auto.jumpHold>0)||keyHeld('jump')||touchHeld.jump||pad('jump');
+ if(n==='left')return aiHoldOn('left')||(window.__auto&&__auto.on&&__auto.dir<0&&state==='play')||keyHeld('left')||touchHeld.left||joy.x<-(prefs.joyDz||.3)||pad('left');
+ if(n==='right')return aiHoldOn('right')||(window.__auto&&__auto.on&&__auto.dir>0&&state==='play')||keyHeld('right')||touchHeld.right||joy.x>(prefs.joyDz||.3)||pad('right');
+ if(n==='up')return aiHoldOn('up')||keyHeld('up')||joy.y<-.55||pad('up');
+ if(n==='down')return aiHoldOn('down')||keyHeld('down')||joy.y>.55||pad('down');
+ if(n==='jump')return aiHoldOn('jump')||(window.__auto&&__auto.on&&__auto.jumpHold>0)||keyHeld('jump')||touchHeld.jump||pad('jump');
  return false}
 var padState={},padCap=null,padPrevAll=[];function pad(n){return !!padState[n]}
 /* ---------- 手柄菜单导航：十字键/摇杆在可见按钮间按方向跳，A 确认，B 返回 ---------- */
@@ -1070,6 +1071,38 @@ if(window.Assets&&Assets.ready)Assets.ready(boot);else boot();
 requestAnimationFrame(frame);
 function collectBlue(d){var gk=gkey();(got[gk]=got[gk]||{})[d.id]=1;totalBlue++;$('objective').textContent=objText();if(d.kind==='yellowshard')MM.yellowShard('dlc'+ci+'-'+li,d.id);else if(d.kind!=='gift'&&dlcId!=='star_rail')MM.blueShard('dlc'+ci+'-'+li,d.id);$('shardNum').textContent=totalBlue;AudioFX.sfx('shard');var yl=d.kind==='yellowshard',gf=d.kind==='gift';emit(d.x+16,d.y+16,gf?'#ff6a8a':yl?'#ffd84a':'#6db8ff',18,220);toast((gf?'🎁 礼物':'◆ '+(yl?'黄色水晶':'蓝色碎片'))+' +1（'+totalBlue+'）',1400)}
 function bossDone(){R.bossGone=true;if(GFX.fx.spark!==false){hitstop=Math.max(hitstop,.18);shake=Math.max(shake,9);if(GFX.bossRing)GFX.bossRing()}MM.boss('paradox');flashA=.6;AudioFX.sfx('win');saveGame(true)}
+/* ---------- AI 操纵接口 window.AIPlay：给 AI 脚本/浏览器自动化读状态、发指令 ----------
+   用法：AIPlay.state() 读状态；AIPlay.right(800) 向右走 800ms；AIPlay.jump()/attack()/interact() 点按；
+   AIPlay.hold('left',1000)/release() 按住/松开；AIPlay.auto(true/false) 自动过关开关；
+   AIPlay.do('right 800') / do('jump') 字符串指令；AIPlay.help() 看全部。 */
+window.AIPlay={
+ help:function(){return ['state() 读状态','left(ms)/right(ms)/up(ms)/down(ms) 按住方向','jump()/attack()/interact()/dash()/chalk()/pause() 点按','hold(动作,ms)/release(动作?) 按住/松开','auto(true|false) 自动过关开关','do("right 800"|"jump"|"auto on") 字符串指令','enter(章,关) 进关卡(0起)']},
+ state:function(){var ch=campaign&&campaign.chapters&&campaign.chapters[ci],lv=ch&&ch.levels&&ch.levels[li];
+  var near=null;if(R&&P&&R.enemies)R.enemies.forEach(function(e){if(e.dead)return;var d=Math.round(e.x-P.x);if(near===null||Math.abs(d)<Math.abs(near.dx))near={kind:e.kind,dx:d,dy:Math.round(e.y-P.y),hp:e.hp}});
+  return {state:state,chapter:ci,level:li,chapterName:ch?ch.name:null,levelName:lv?lv.name:null,inDLC:inDLC,dlcId:dlcId,
+   player:P?{x:Math.round(P.x),y:Math.round(P.y),vx:Math.round(P.vx),vy:Math.round(P.vy),hp:P.hp,maxHp:P.max,face:P.face,ground:!!P.ground,ride:!!P.ride}:null,
+   room:R?{w:R.w,h:R.h,exit:R.exit?{x:Math.round(R.exit.x),y:Math.round(R.exit.y)}:null,enemiesAlive:R.enemies?R.enemies.filter(function(e){return !e.dead}).length:0,boss:R.boss&&!R.boss.dead?{hp:R.boss.hp,max:R.boss.max,dx:P?Math.round(R.boss.x-P.x):null}:null}:null,
+   nearestEnemy:near,dialog:dlg.active?{who:dlg.lines[dlg.i]?dlg.lines[dlg.i].who:'',text:dlg.full,i:dlg.i,total:dlg.lines.length}:null,
+   story:state==='story'?{i:story.i,total:story.pages.length,program:!!story.program}:null,
+   auto:!!__auto.on,shards:inDLC?totalBlue:totalShards,deaths:stats.deaths}},
+ hold:function(n,ms){aiHeld[n]=performance.now()+(ms||500);return this.state()},
+ release:function(n){if(n)delete aiHeld[n];else aiHeld={};return this.state()},
+ left:function(ms){return this.hold('left',ms||500)},right:function(ms){return this.hold('right',ms||500)},
+ up:function(ms){return this.hold('up',ms||500)},down:function(ms){return this.hold('down',ms||500)},
+ jump:function(){aiHeld.jump=performance.now()+180;act('jump');return this.state()},
+ attack:function(){act('attack');return this.state()},interact:function(){act('interact');return this.state()},
+ dash:function(){act('dash');return this.state()},chalk:function(){act('chalk');return this.state()},
+ pause:function(){act('pause');return this.state()},
+ auto:function(on){setAuto(on===undefined?!__auto.on:!!on);return this.state()},
+ enter:function(c,l){hideMenus();AudioFX.init();enterLevel(c|0,l|0);return this.state()},
+ do:function(cmd){var p=String(cmd||'').trim().toLowerCase().split(/\s+/),c=p[0],n=parseFloat(p[1]);
+  if(c==='left'||c==='right'||c==='up'||c==='down')return this.hold(c,isNaN(n)?500:n);
+  if(c==='jump'||c==='attack'||c==='interact'||c==='dash'||c==='chalk'||c==='pause')return this[c]();
+  if(c==='auto')return this.auto(p[1]==='on'||p[1]==='true'?true:p[1]==='off'||p[1]==='false'?false:undefined);
+  if(c==='release'||c==='stop')return this.release(p[1]);
+  if(c==='state')return this.state();
+  return {error:'未知指令 '+cmd,help:this.help()}}
+};
 window.L15Game={setFashionPref:function(o,f){prefs.outfit=Math.max(0,Math.min(GFX.OUTFITS.length-1,o|0));prefs.face=Math.max(0,Math.min(GFX.FACES.length-1,f|0));savePrefs();applyFashion();return {outfit:prefs.outfit,face:prefs.face}},getFashionPref:function(){return {outfit:prefs.outfit,face:prefs.face}},get state(){return state},get R(){return R},get P(){return P},enterLevel:enterLevel,startChapter:startChapter,startDLCRun:startDLCRun,get inDLC(){return inDLC},get campaign(){return campaign},setCampaign:setCampaign};
 if(params.get('egg')==='1')window.addEventListener('load',function(){setTimeout(function(){hideMenus();eggRoom=true;state='play';enterLevel(4,0)},300)});
 if(params.get('boss')==='1')window.addEventListener('load',function(){setTimeout(function(){hideMenus();eggRoom=false;enterLevel(4,5)},300)}); /* 调试：?boss=1 直接进骑士战 */ /* 调试：?egg=1 直接进彩蛋房 */
