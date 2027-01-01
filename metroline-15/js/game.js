@@ -1076,7 +1076,7 @@ function bossDone(){R.bossGone=true;if(GFX.fx.spark!==false){hitstop=Math.max(hi
    AIPlay.hold('left',1000)/release() 按住/松开；AIPlay.auto(true/false) 自动过关开关；
    AIPlay.do('right 800') / do('jump') 字符串指令；AIPlay.help() 看全部。 */
 window.AIPlay={
- help:function(){return ['state() 读状态','left(ms)/right(ms)/up(ms)/down(ms) 按住方向','jump()/attack()/interact()/dash()/chalk()/pause() 点按','hold(动作,ms)/release(动作?) 按住/松开','auto(true|false) 自动过关开关','do("right 800"|"jump"|"auto on") 字符串指令','enter(章,关) 进关卡(0起)']},
+ help:function(){return ['state() 读状态','left(ms)/right(ms)/up(ms)/down(ms) 按住方向','jump()/attack()/interact()/dash()/chalk()/pause() 点按','hold(动作,ms)/release(动作?) 按住/松开','auto(true|false) 自动过关开关','do("right 800"|"jump"|"auto on") 字符串指令','runScript([{cmd:"right",ms:800},{cmd:"jump"},{cmd:"wait",ms:500},{cmd:"auto",on:true}]) JSON脚本批量执行','stopScript() 停止脚本','enter(章,关) 进关卡(0起)']},
  state:function(){var ch=campaign&&campaign.chapters&&campaign.chapters[ci],lv=ch&&ch.levels&&ch.levels[li];
   var near=null;if(R&&P&&R.enemies)R.enemies.forEach(function(e){if(e.dead)return;var d=Math.round(e.x-P.x);if(near===null||Math.abs(d)<Math.abs(near.dx))near={kind:e.kind,dx:d,dy:Math.round(e.y-P.y),hp:e.hp}});
   return {state:state,chapter:ci,level:li,chapterName:ch?ch.name:null,levelName:lv?lv.name:null,inDLC:inDLC,dlcId:dlcId,
@@ -1103,6 +1103,54 @@ window.AIPlay={
   if(c==='state')return this.state();
   return {error:'未知指令 '+cmd,help:this.help()}}
 };
+/* JSON 脚本批量执行：[{cmd:'right',ms:800},{cmd:'jump'},{cmd:'wait',ms:500},{cmd:'auto',on:true}]
+   也接受字符串步骤 'right 800'、{steps:[...]} 包裹、JSON 文本。逐步顺序执行，方向/wait 等满 ms 再下一步。 */
+(function(){
+ var cur=null;
+ function norm(script){
+  if(typeof script==='string'){script=script.trim();if(!script)throw new Error('脚本为空');script=JSON.parse(script)}
+  if(script&&!Array.isArray(script)&&Array.isArray(script.steps))script=script.steps;
+  if(!Array.isArray(script)||!script.length)throw new Error('脚本须是非空 JSON 数组，如 [{"cmd":"right","ms":800},{"cmd":"jump"}]');
+  return script.map(function(s,i){
+   if(typeof s==='string')return {cmd:s};
+   if(!s||typeof s!=='object'||!s.cmd)throw new Error('第 '+(i+1)+' 步缺 cmd');
+   return s})}
+ function stepMs(s){
+  var c=String(s.cmd).trim().toLowerCase().split(/\s+/)[0];
+  if(s.ms!=null)return Math.max(0,Math.min(60000,+s.ms||0));
+  if(c==='left'||c==='right'||c==='up'||c==='down'||c==='hold')return 500;
+  if(c==='wait')return 500;
+  if(c==='jump'||c==='attack'||c==='interact'||c==='dash'||c==='chalk')return 220;
+  return 0}
+ function execStep(s){
+  var raw=String(s.cmd).trim(),c=raw.toLowerCase().split(/\s+/)[0];
+  if(c==='wait')return {wait:s.ms||500};
+  if(c==='auto'&&raw.toLowerCase()==='auto')return AIPlay.auto(s.on===undefined?true:!!s.on);
+  if((c==='left'||c==='right'||c==='up'||c==='down')&&raw.toLowerCase()===c)return AIPlay.hold(c,s.ms||500);
+  if(c==='hold')return AIPlay.hold(s.action||s.key||'right',s.ms||500);
+  if(c==='release'||c==='stop')return AIPlay.release(s.action||s.key);
+  if(c==='enter')return AIPlay.enter(s.chapter!=null?s.chapter:(s.c||0),s.level!=null?s.level:(s.l||0));
+  if(c==='state')return AIPlay.state();
+  var r=AIPlay.do(s.ms!=null&&raw.indexOf(' ')<0?raw+' '+s.ms:raw);
+  if(r&&r.error)throw new Error(r.error);
+  return r}
+ AIPlay.script=function(){return cur?{running:true,step:cur.i+1,total:cur.steps.length,current:cur.steps[cur.i]}:{running:false,step:0,total:0}};
+ AIPlay.stopScript=function(){if(!cur)return {running:false};var c=cur;cur=null;clearTimeout(c.timer);AIPlay.release();if(c.onProgress)c.onProgress({running:false,stopped:true,step:c.i+1,total:c.steps.length});return {running:false,stopped:true,step:c.i+1,total:c.steps.length}};
+ AIPlay.runScript=function(script,onProgress){
+  var steps;try{steps=norm(script)}catch(e){if(onProgress)onProgress({running:false,error:e.message,step:0,total:0});return {error:e.message}}
+  AIPlay.stopScript();
+  cur={steps:steps,i:0,timer:null,onProgress:onProgress||null};
+  function tick(){
+   if(!cur)return;
+   if(cur.i>=cur.steps.length){var done={running:false,done:true,step:cur.steps.length,total:cur.steps.length};var cb=cur.onProgress;cur=null;AIPlay.release();if(cb)cb(done);return}
+   var s=cur.steps[cur.i];
+   if(cur.onProgress)cur.onProgress({running:true,step:cur.i+1,total:cur.steps.length,current:s});
+   try{execStep(s)}catch(e){var err={running:false,error:'第 '+(cur.i+1)+' 步：'+e.message,step:cur.i+1,total:cur.steps.length,current:s};var cb2=cur.onProgress;cur=null;AIPlay.release();if(cb2)cb2(err);return}
+   var wait=stepMs(s);
+   if(cur)cur.timer=setTimeout(function(){if(cur){cur.i++;tick()}},wait)}
+  tick();
+  return AIPlay.script()};
+})();
 /* ---------- AI 接口按钮 + 指令面板：HUD 右上角、音量按钮左边，不进设置 ----------
    点「AI」弹出小面板：输入指令回车执行（走 AIPlay.do），下方实时显示 state。
    面板样式全内联（和 autoBtn 一个套路），只动 game.js 一个文件。 */
@@ -1118,11 +1166,17 @@ window.AIPlay={
   +'<div style="display:flex;gap:6px"><input id="aiCmd" type="text" placeholder="right 800 / jump / auto on" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1;min-width:0;box-sizing:border-box;padding:8px 10px;border-radius:10px;border:1px solid rgba(140,200,255,.4);background:rgba(255,255,255,.07);color:#fff;font-size:13px;outline:none">'
   +'<button id="aiRun" type="button" style="flex:none;padding:8px 14px;border-radius:10px;border:0;background:#2f9e6e;color:#fff;font-weight:700;cursor:pointer">执行</button></div>'
   +'<div id="aiChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>'
+  +'<textarea id="aiScript" rows="5" placeholder="JSON 脚本，粘贴后点运行：&#10;[{&quot;cmd&quot;:&quot;right&quot;,&quot;ms&quot;:800},{&quot;cmd&quot;:&quot;jump&quot;},{&quot;cmd&quot;:&quot;wait&quot;,&quot;ms&quot;:500},{&quot;cmd&quot;:&quot;auto&quot;,&quot;on&quot;:true}]" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%;box-sizing:border-box;margin-top:8px;padding:8px 10px;border-radius:10px;border:1px solid rgba(140,200,255,.4);background:rgba(255,255,255,.07);color:#fff;font-size:12px;font-family:monospace;outline:none;resize:vertical"></textarea>'
+  +'<div style="display:flex;gap:6px;margin-top:6px"><button id="aiRunScript" type="button" style="flex:1;padding:8px;border-radius:10px;border:0;background:#2f9e6e;color:#fff;font-weight:700;cursor:pointer">▶ 运行脚本</button>'
+  +'<button id="aiStopScript" type="button" style="flex:1;padding:8px;border-radius:10px;border:0;background:#b0483e;color:#fff;font-weight:700;cursor:pointer">■ 停止</button>'
+  +'<button id="aiExample" type="button" style="flex:none;padding:8px 10px;border-radius:10px;border:1px solid rgba(140,200,255,.4);background:rgba(255,255,255,.07);color:#cfeaff;cursor:pointer">示例</button></div>'
+  +'<div id="aiProgress" style="margin-top:6px;color:#a8e6c9;min-height:16px"></div>'
   +'<div id="aiOut" style="margin-top:8px;color:#ffd98a;min-height:16px;word-break:break-all"></div>'
   +'<pre id="aiState" style="margin:6px 0 0;padding:8px;border-radius:10px;background:rgba(0,0,0,.35);color:#a8e6c9;font-size:11px;line-height:1.5;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all"></pre>'
-  +'<div style="margin-top:6px;color:#8fb4d4;font-size:11px">指令：left/right/up/down 毫秒 · jump/attack/interact/dash/chalk · auto on/off · stop · state · help</div>';
+  +'<div style="margin-top:6px;color:#8fb4d4;font-size:11px">单行：left/right/up/down 毫秒 · jump/attack/interact/dash/chalk · auto on/off · stop · state · help<br>JSON 脚本：[{"cmd":"right","ms":800},{"cmd":"jump"},{"cmd":"wait","ms":500},{"cmd":"auto","on":true}]，Ctrl+Enter 运行</div>';
  ($('app')||document.body).appendChild(panel);
  var input=panel.querySelector('#aiCmd'),out=panel.querySelector('#aiOut'),pre=panel.querySelector('#aiState');
+ var scriptBox=panel.querySelector('#aiScript'),progress=panel.querySelector('#aiProgress');
  var timer=null;
  function fmtState(){try{var s=AIPlay.state(),p=s.player||{},r=s.room||{};
    return '状态 '+s.state+' · '+(s.chapterName||'')+' '+(s.levelName||'')+'\n'
@@ -1133,7 +1187,17 @@ window.AIPlay={
     +'自动 '+(s.auto?'开':'关')+' · 碎片 '+s.shards+' · 死亡 '+s.deaths;
   }catch(e){return 'state 读取失败：'+e.message}}
  function refresh(){pre.textContent=fmtState()}
+ function onScriptProgress(p){
+  if(p.error){progress.textContent='⚠ '+p.error;out.textContent='脚本出错';return}
+  if(p.done){progress.textContent='✓ 脚本完成（'+p.total+'/'+p.total+' 步）';out.textContent='✓ 脚本执行完';refresh();return}
+  if(p.stopped){progress.textContent='■ 已停止（停在第 '+p.step+'/'+p.total+' 步）';out.textContent='■ 脚本已停止';refresh();return}
+  progress.textContent='▶ 执行中：第 '+p.step+'/'+p.total+' 步 '+JSON.stringify(p.current)}
+ function runScriptText(text){text=String(text==null?scriptBox.value:text).trim();if(!text){progress.textContent='⚠ 先粘贴 JSON 脚本';return}
+  progress.textContent='▶ 解析脚本…';
+  var r=AIPlay.runScript(text,onScriptProgress);
+  if(r&&r.error)progress.textContent='⚠ '+r.error}
  function run(cmd){cmd=String(cmd==null?input.value:cmd).trim();if(!cmd)return;
+  if(cmd[0]==='['||cmd[0]==='{'){scriptBox.value=cmd;runScriptText(cmd);return}
   var r;try{r=(cmd==='help')?AIPlay.help():AIPlay.do(cmd)}catch(e){r={error:e.message}}
   out.textContent='> '+cmd+' → '+(r&&r.error?('⚠ '+r.error):'✓ 已执行');
   if(cmd==='help'&&Array.isArray(r))out.textContent='> help → '+r.join('；');
@@ -1152,10 +1216,17 @@ window.AIPlay={
  panel.addEventListener('pointerdown',function(e){e.stopPropagation()});
  panel.querySelector('#aiClose').addEventListener('click',function(e){e.stopPropagation();setOpen(false)});
  panel.querySelector('#aiRun').addEventListener('click',function(e){e.stopPropagation();run()});
+ panel.querySelector('#aiRunScript').addEventListener('click',function(e){e.stopPropagation();runScriptText()});
+ panel.querySelector('#aiStopScript').addEventListener('click',function(e){e.stopPropagation();AIPlay.stopScript();refresh()});
+ panel.querySelector('#aiExample').addEventListener('click',function(e){e.stopPropagation();scriptBox.value=JSON.stringify([{cmd:'right',ms:800},{cmd:'jump'},{cmd:'wait',ms:500},{cmd:'auto',on:true}],null,1);scriptBox.focus()});
  /* 输入框里打字不能触发游戏按键（方向/跳/静音/Esc暂停），全部截停 */
  ['keydown','keyup','keypress'].forEach(function(ev){input.addEventListener(ev,function(e){
    e.stopPropagation();
    if(ev==='keydown'&&e.key==='Enter'){e.preventDefault();run()}
+   if(ev==='keydown'&&e.key==='Escape'){e.preventDefault();setOpen(false)}})});
+ ['keydown','keyup','keypress'].forEach(function(ev){scriptBox.addEventListener(ev,function(e){
+   e.stopPropagation();
+   if(ev==='keydown'&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();runScriptText()}
    if(ev==='keydown'&&e.key==='Escape'){e.preventDefault();setOpen(false)}})});
  window.AIPlay.panel=function(open){setOpen(open===undefined?panel.style.display==='none':!!open);return panel.style.display!=='none'};
 })();
