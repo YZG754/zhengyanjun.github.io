@@ -1103,6 +1103,62 @@ window.AIPlay={
   if(c==='state')return this.state();
   return {error:'未知指令 '+cmd,help:this.help()}}
 };
+/* ---------- AI 接口按钮 + 指令面板：HUD 右上角、音量按钮左边，不进设置 ----------
+   点「AI」弹出小面板：输入指令回车执行（走 AIPlay.do），下方实时显示 state。
+   面板样式全内联（和 autoBtn 一个套路），只动 game.js 一个文件。 */
+(function(){
+ var hr=document.querySelector('.hud-right'),mute=$('muteBtn');if(!hr||!mute)return;
+ var btn=document.createElement('button');btn.id='aiBtn';btn.className='icon-btn';btn.type='button';
+ btn.textContent='AI';btn.title='AI 接口：输入指令操纵角色';btn.setAttribute('aria-label','AI 接口');
+ btn.style.cssText='font-weight:800;letter-spacing:.03em;cursor:pointer;touch-action:manipulation';
+ hr.insertBefore(btn,mute);
+ var panel=document.createElement('div');panel.id='aiPanel';
+ panel.style.cssText='display:none;position:absolute;z-index:40;top:calc(66px + var(--sa-t,0px));right:calc(14px + var(--sa-r,0px));width:min(320px,calc(100vw - 28px));box-sizing:border-box;padding:12px;border-radius:16px;background:rgba(13,22,40,.92);border:1px solid rgba(140,200,255,.35);box-shadow:0 12px 36px rgba(0,0,0,.5);color:#e5f6ff;font-size:13px;pointer-events:auto;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)';
+ panel.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><b style="font-size:14px">🤖 AI 接口</b><button id="aiClose" type="button" aria-label="关闭" style="border:0;background:transparent;color:#9fc6e8;font-size:18px;line-height:1;cursor:pointer;padding:2px 6px">×</button></div>'
+  +'<div style="display:flex;gap:6px"><input id="aiCmd" type="text" placeholder="right 800 / jump / auto on" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1;min-width:0;box-sizing:border-box;padding:8px 10px;border-radius:10px;border:1px solid rgba(140,200,255,.4);background:rgba(255,255,255,.07);color:#fff;font-size:13px;outline:none">'
+  +'<button id="aiRun" type="button" style="flex:none;padding:8px 14px;border-radius:10px;border:0;background:#2f9e6e;color:#fff;font-weight:700;cursor:pointer">执行</button></div>'
+  +'<div id="aiChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>'
+  +'<div id="aiOut" style="margin-top:8px;color:#ffd98a;min-height:16px;word-break:break-all"></div>'
+  +'<pre id="aiState" style="margin:6px 0 0;padding:8px;border-radius:10px;background:rgba(0,0,0,.35);color:#a8e6c9;font-size:11px;line-height:1.5;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all"></pre>'
+  +'<div style="margin-top:6px;color:#8fb4d4;font-size:11px">指令：left/right/up/down 毫秒 · jump/attack/interact/dash/chalk · auto on/off · stop · state · help</div>';
+ ($('app')||document.body).appendChild(panel);
+ var input=panel.querySelector('#aiCmd'),out=panel.querySelector('#aiOut'),pre=panel.querySelector('#aiState');
+ var timer=null;
+ function fmtState(){try{var s=AIPlay.state(),p=s.player||{},r=s.room||{};
+   return '状态 '+s.state+' · '+(s.chapterName||'')+' '+(s.levelName||'')+'\n'
+    +'位置 x='+p.x+' y='+p.y+' 血 '+(p.hp!=null?p.hp+'/'+p.maxHp:'-')+(p.ride?' · 骑车':'')+(p.ground?' · 落地':' · 空中')+'\n'
+    +'出口 '+(r.exit?('x='+r.exit.x):'-')+' · 敌人 '+(r.enemiesAlive!=null?r.enemiesAlive:'-')
+    +(s.nearestEnemy?(' · 最近 '+s.nearestEnemy.kind+' dx='+s.nearestEnemy.dx):'')
+    +(r.boss?(' · Boss血 '+r.boss.hp+'/'+r.boss.max):'')+'\n'
+    +'自动 '+(s.auto?'开':'关')+' · 碎片 '+s.shards+' · 死亡 '+s.deaths;
+  }catch(e){return 'state 读取失败：'+e.message}}
+ function refresh(){pre.textContent=fmtState()}
+ function run(cmd){cmd=String(cmd==null?input.value:cmd).trim();if(!cmd)return;
+  var r;try{r=(cmd==='help')?AIPlay.help():AIPlay.do(cmd)}catch(e){r={error:e.message}}
+  out.textContent='> '+cmd+' → '+(r&&r.error?('⚠ '+r.error):'✓ 已执行');
+  if(cmd==='help'&&Array.isArray(r))out.textContent='> help → '+r.join('；');
+  refresh()}
+ ['right 800','jump','attack','interact','auto on','auto off','stop','state'].forEach(function(c){
+  var chip=document.createElement('button');chip.type='button';chip.textContent=c;
+  chip.style.cssText='padding:5px 10px;border-radius:999px;border:1px solid rgba(140,200,255,.4);background:rgba(255,255,255,.07);color:#cfeaff;font-size:12px;cursor:pointer;touch-action:manipulation';
+  chip.addEventListener('click',function(e){e.stopPropagation();input.value=c;run(c)});
+  panel.querySelector('#aiChips').appendChild(chip)});
+ function setOpen(open){panel.style.display=open?'':'none';
+  btn.style.background=open?'rgba(47,158,110,.85)':'';
+  if(open){refresh();clearInterval(timer);timer=setInterval(refresh,600);setTimeout(function(){try{input.focus()}catch(e){}},30)}
+  else{clearInterval(timer);timer=null;try{input.blur()}catch(e){}}}
+ btn.addEventListener('pointerdown',function(e){e.stopPropagation()});
+ btn.addEventListener('click',function(e){e.stopPropagation();AudioFX.init();setOpen(panel.style.display==='none')});
+ panel.addEventListener('pointerdown',function(e){e.stopPropagation()});
+ panel.querySelector('#aiClose').addEventListener('click',function(e){e.stopPropagation();setOpen(false)});
+ panel.querySelector('#aiRun').addEventListener('click',function(e){e.stopPropagation();run()});
+ /* 输入框里打字不能触发游戏按键（方向/跳/静音/Esc暂停），全部截停 */
+ ['keydown','keyup','keypress'].forEach(function(ev){input.addEventListener(ev,function(e){
+   e.stopPropagation();
+   if(ev==='keydown'&&e.key==='Enter'){e.preventDefault();run()}
+   if(ev==='keydown'&&e.key==='Escape'){e.preventDefault();setOpen(false)}})});
+ window.AIPlay.panel=function(open){setOpen(open===undefined?panel.style.display==='none':!!open);return panel.style.display!=='none'};
+})();
 window.L15Game={setFashionPref:function(o,f){prefs.outfit=Math.max(0,Math.min(GFX.OUTFITS.length-1,o|0));prefs.face=Math.max(0,Math.min(GFX.FACES.length-1,f|0));savePrefs();applyFashion();return {outfit:prefs.outfit,face:prefs.face}},getFashionPref:function(){return {outfit:prefs.outfit,face:prefs.face}},get state(){return state},get R(){return R},get P(){return P},enterLevel:enterLevel,startChapter:startChapter,startDLCRun:startDLCRun,get inDLC(){return inDLC},get campaign(){return campaign},setCampaign:setCampaign};
 if(params.get('egg')==='1')window.addEventListener('load',function(){setTimeout(function(){hideMenus();eggRoom=true;state='play';enterLevel(4,0)},300)});
 if(params.get('boss')==='1')window.addEventListener('load',function(){setTimeout(function(){hideMenus();eggRoom=false;enterLevel(4,5)},300)}); /* 调试：?boss=1 直接进骑士战 */ /* 调试：?egg=1 直接进彩蛋房 */
